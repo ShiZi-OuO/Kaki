@@ -1,0 +1,19 @@
+# Gradle & Android build outputs
+.gradle/
+.kotlin/
+**/build/
+local.properties
+*.hprof
+.cxx/
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+
+# Signing secrets & release binaries (NEVER commit)
+android/keystore.properties
+*.jks
+*.keystore
+*.p12
+Kaki-*.apk

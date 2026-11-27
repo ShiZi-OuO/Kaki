@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Android 13+ Material You themed monochrome silhouette -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M38,45A4,4 0 0,1 46,45L46,63A4,4 0 0,1 38,63Z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M50,37A4,4 0 0,1 58,37L58,71A4,4 0 0,1 50,71Z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M62,43A4,4 0 0,1 70,43L70,65A4,4 0 0,1 62,65Z" />
+</vector>

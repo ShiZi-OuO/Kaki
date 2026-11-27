@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Plan 3 Color Cookie Beat: 8-petal M3E scalloped cookie in pink-to-violet gradient + white beat bars -->
+    <path android:pathData="M54,23A11,11 0 1,0 54,45A11,11 0 1,0 54,23ZM66.4,28.1A11,11 0 1,0 66.4,50.1A11,11 0 1,0 66.4,28.1ZM71.5,43A11,11 0 1,0 71.5,65A11,11 0 1,0 71.5,43ZM66.4,57.9A11,11 0 1,0 66.4,79.9A11,11 0 1,0 66.4,57.9ZM54,63A11,11 0 1,0 54,85A11,11 0 1,0 54,63ZM41.6,57.9A11,11 0 1,0 41.6,79.9A11,11 0 1,0 41.6,57.9ZM36.5,43A11,11 0 1,0 36.5,65A11,11 0 1,0 36.5,43ZM41.6,28.1A11,11 0 1,0 41.6,50.1A11,11 0 1,0 41.6,28.1ZM54,34A20,20 0 1,0 54,74A20,20 0 1,0 54,34Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="82"
+                android:endY="82"
+                android:startX="26"
+                android:startY="26"
+                android:type="linear">
+                <item android:color="#FFFF5A79" android:offset="0" />
+                <item android:color="#FF7C3AED" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M41.5,47.5A3,3 0 0,1 47.5,47.5L47.5,60.5A3,3 0 0,1 41.5,60.5Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M51,42A3,3 0 0,1 57,42L57,66A3,3 0 0,1 51,66Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M60.5,46A3,3 0 0,1 66.5,46L66.5,62A3,3 0 0,1 60.5,62Z" />
+</vector>
