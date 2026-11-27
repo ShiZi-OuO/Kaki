@@ -1,6 +1,8 @@
-# Kaki
+<p align="center">
+  <img src="docs/assets/hero_banner.svg" alt="Kaki — 面向 Android 手机与平板的原生音乐播放器" width="100%" />
+</p>
 
-**Kaki** 是一款面向 Android 手机与平板的原生音乐播放器（**柿子 × 莫诺**），采用纯 Kotlin + Jetpack Compose + Material 3 + AndroidX Media3 构建，**零 GMS 依赖**，Release 安装包仅约 **2.5 MB**，已在手机与平板设备上完成实机测试。
+**Kaki** 是一款面向 Android 手机与平板的原生音乐播放器，采用纯 Kotlin + Jetpack Compose + Material 3 + AndroidX Media3 构建，**零 GMS 依赖**，Release 安装包仅约 **2.5 MB**。
 
 ## 界面预览
 
