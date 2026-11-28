@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -84,6 +85,7 @@ fun DiscoverScreen(
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val playlists = uiState.discoverPlaylists
     val displayTracks = uiState.dailySongs.ifEmpty { uiState.queue }
+    val currentTrackId = uiState.currentTrack?.id
 
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
@@ -248,7 +250,11 @@ fun DiscoverScreen(
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(CirrusSpacing.md),
             ) {
-                items(playlists, key = { it.id }) { playlist ->
+                items(
+                    items = playlists,
+                    key = { it.id },
+                    contentType = { "playlist_card" },
+                ) { playlist ->
                     with(sharedTransitionScope) {
                         Card(
                             modifier = Modifier
@@ -330,14 +336,15 @@ fun DiscoverScreen(
             }
         }
 
-        items(displayTracks, key = { it.id }) { track ->
+        itemsIndexed(
+            items = displayTracks,
+            key = { idx, track -> "${track.id}_$idx" },
+            contentType = { _, _ -> "track_row" },
+        ) { idx, track ->
             TrackRowCard(
                 track = track,
-                isCurrent = uiState.currentTrack?.id == track.id,
-                onClick = {
-                    val idx = displayTracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
-                    uiState.playTracks(displayTracks, idx)
-                },
+                isCurrent = currentTrackId == track.id,
+                onClick = { uiState.playTracks(displayTracks, idx) },
                 onLongClick = { uiState.actionMenuTrack = track },
             )
         }

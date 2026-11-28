@@ -54,8 +54,9 @@ import com.shizi.cirrusmusic.data.netease.NeteaseComment
 import com.shizi.cirrusmusic.data.repository.NeteaseRepository
 import com.shizi.cirrusmusic.ui.state.DemoTrack
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -165,7 +166,11 @@ fun SongCommentsBottomSheet(
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        items(comments, key = { it.id }) { comment ->
+                        items(
+                            items = comments,
+                            key = { it.id },
+                            contentType = { "comment_row" },
+                        ) { comment ->
                             CommentRow(
                                 comment = comment,
                                 onOpenFloor = if (comment.replyCount > 0) {
@@ -248,7 +253,11 @@ fun SongCommentsBottomSheet(
                             }
                         }
                     } else {
-                        items(floorReplies, key = { it.id }) { reply ->
+                        items(
+                            items = floorReplies,
+                            key = { it.id },
+                            contentType = { "comment_row" },
+                        ) { reply ->
                             CommentRow(comment = reply, onOpenFloor = null)
                         }
                         if (floorHasMore) {
@@ -388,6 +397,9 @@ private fun CommentRow(
     }
 }
 
+private val COMMENT_DATE_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.US)
+
 private fun formatCount(count: Long): String = when {
     count >= 100_000_000L -> String.format(Locale.US, "%.1f亿", count / 100_000_000.0)
     count >= 10_000L -> String.format(Locale.US, "%.1f万", count / 10_000.0)
@@ -397,6 +409,6 @@ private fun formatCount(count: Long): String = when {
 private fun formatTimestamp(ms: Long): String {
     if (ms <= 0L) return ""
     return runCatching {
-        SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(ms))
+        Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(COMMENT_DATE_FORMATTER)
     }.getOrDefault("")
 }

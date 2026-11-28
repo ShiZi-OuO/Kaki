@@ -506,7 +506,7 @@ private class SeamViewportNode(
         }
     }
 
-    val fieldEnabled: Boolean get() = remainingPx != null && background != null
+    val fieldEnabled: Boolean get() = barField() != null && remainingPx != null && background != null
 
     /** Bottom bar halftone field disabled per user preference (keep MiniPlayer area clean). */
     fun barField(): SeamBarField? = null

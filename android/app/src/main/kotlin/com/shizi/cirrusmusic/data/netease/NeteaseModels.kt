@@ -1,5 +1,8 @@
 package com.shizi.cirrusmusic.data.netease
 
+import androidx.compose.runtime.Immutable
+
+@Immutable
 data class AccountProfile(
     val userId: Long,
     val nickname: String,
@@ -7,6 +10,7 @@ data class AccountProfile(
     val vipType: Int,
 )
 
+@Immutable
 data class NeteaseTrack(
     val id: String,
     val title: String,
@@ -18,6 +22,7 @@ data class NeteaseTrack(
     val qualityBadge: String = "SQ",
 )
 
+@Immutable
 data class NeteasePlaylist(
     val id: String,
     val title: String,
@@ -34,6 +39,7 @@ data class NeteasePlaylistDetail(
     val tracks: List<NeteaseTrack>,
 )
 
+@Immutable
 data class HotSearchItem(
     val keyword: String,
     val content: String,
@@ -65,6 +71,7 @@ enum class AudioQuality(val apiLevel: String, val label: String, val shortBadge:
     Sky("sky", "沉浸环绕声", "环绕"),
 }
 
+@Immutable
 data class StreamUrlInfo(
     val url: String?,
     val actualLevel: String,
@@ -80,6 +87,7 @@ enum class CommentSortMode(val label: String, val sortType: Int) {
     Latest("最新", 3),
 }
 
+@Immutable
 data class NeteaseComment(
     val id: String,
     val authorName: String,

@@ -22,6 +22,9 @@ object CirrusAudioCache {
     @Volatile
     private var cache: SimpleCache? = null
 
+    @Volatile
+    private var sharedCacheFactory: CacheDataSource.Factory? = null
+
     private fun cacheDir(context: Context): File = File(context.applicationContext.cacheDir, "audio_cache")
 
     @Synchronized
@@ -34,15 +37,22 @@ object CirrusAudioCache {
         return SimpleCache(cacheDir(appCtx), evictor, db).also { cache = it }
     }
 
-    fun buildCacheDataSourceFactory(context: Context): DataSource.Factory {
+    @Synchronized
+    private fun getOrCreateCacheFactory(context: Context): CacheDataSource.Factory {
+        sharedCacheFactory?.let { return it }
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(20_000)
-        val cacheFactory = CacheDataSource.Factory()
+        return CacheDataSource.Factory()
             .setCache(getOrCreate(context))
             .setUpstreamDataSourceFactory(httpFactory)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+            .also { sharedCacheFactory = it }
+    }
+
+    fun buildCacheDataSourceFactory(context: Context): DataSource.Factory {
+        val cacheFactory = getOrCreateCacheFactory(context)
         // Wrap with DefaultDataSource.Factory so content:// and file:// local audio bypass HTTP/Cache
         return DefaultDataSource.Factory(context.applicationContext, cacheFactory)
     }
@@ -56,15 +66,7 @@ object CirrusAudioCache {
         runCatching {
             val simpleCache = getOrCreate(context)
             if (simpleCache.getCachedLength(cacheKey, 0L, maxBytes.toLong()) >= maxBytes / 2L) return
-            val httpFactory = DefaultHttpDataSource.Factory()
-                .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(10_000)
-                .setReadTimeoutMs(10_000)
-            val cacheDataSource = CacheDataSource.Factory()
-                .setCache(simpleCache)
-                .setUpstreamDataSourceFactory(httpFactory)
-                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-                .createDataSource()
+            val cacheDataSource = getOrCreateCacheFactory(context).createDataSource()
             val spec = androidx.media3.datasource.DataSpec.Builder()
                 .setUri(android.net.Uri.parse(url))
                 .setKey(cacheKey)
@@ -74,7 +76,7 @@ object CirrusAudioCache {
                 cacheDataSource.open(spec)
                 val buf = ByteArray(16 * 1024)
                 var readTotal = 0
-                while (readTotal < maxBytes) {
+                while (readTotal < maxBytes && !Thread.currentThread().isInterrupted) {
                     val n = cacheDataSource.read(buf, 0, minOf(buf.size, maxBytes - readTotal))
                     if (n <= 0) break
                     readTotal += n

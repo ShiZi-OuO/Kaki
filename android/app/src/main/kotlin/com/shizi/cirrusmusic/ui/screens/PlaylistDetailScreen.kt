@@ -85,6 +85,7 @@ fun PlaylistDetailScreen(
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val pageBg = MaterialTheme.colorScheme.background
     val heroTint = playlist.coverPrimary.copy(alpha = 0.22f)
+    val currentTrackId = uiState.currentTrack?.id
     var showDeleteConfirm by remember(playlist.id) { mutableStateOf(false) }
 
     with(sharedTransitionScope) {
@@ -294,10 +295,14 @@ fun PlaylistDetailScreen(
                     }
                 }
 
-                itemsIndexed(tracks, key = { idx, t -> "${playlist.id}_${t.id}_$idx" }) { idx, track ->
+                itemsIndexed(
+                    items = tracks,
+                    key = { idx, t -> "${playlist.id}_${t.id}_$idx" },
+                    contentType = { _, _ -> "track_row" },
+                ) { idx, track ->
                     TrackRowCard(
                         track = track,
-                        isCurrent = uiState.currentTrack?.id == track.id,
+                        isCurrent = currentTrackId == track.id,
                         onClick = { uiState.playTracks(tracks, idx) },
                         onLongClick = { uiState.actionMenuTrack = track },
                     )

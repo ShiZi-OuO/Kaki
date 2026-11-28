@@ -376,7 +376,13 @@ fun SettingsScreen(
 
             if (section == com.shizi.cirrusmusic.ui.state.SettingsSection.Audio) {
             item {
-                var cacheUsageBytes by remember { mutableLongStateOf(CirrusAudioCache.currentUsageBytes(ctx)) }
+                val audioScope = androidx.compose.runtime.rememberCoroutineScope()
+                var cacheUsageBytes by remember { mutableLongStateOf(0L) }
+                androidx.compose.runtime.LaunchedEffect(Unit) {
+                    cacheUsageBytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        CirrusAudioCache.currentUsageBytes(ctx)
+                    }
+                }
                 Surface(
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -452,8 +458,12 @@ fun SettingsScreen(
                             )
                             OutlinedButton(
                                 onClick = {
-                                    CirrusAudioCache.clearCache(ctx)
-                                    cacheUsageBytes = CirrusAudioCache.currentUsageBytes(ctx)
+                                    audioScope.launch {
+                                        cacheUsageBytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                            CirrusAudioCache.clearCache(ctx)
+                                            CirrusAudioCache.currentUsageBytes(ctx)
+                                        }
+                                    }
                                 },
                             ) {
                                 Text("清理缓存")
@@ -468,8 +478,12 @@ fun SettingsScreen(
                             labelOf = { if (it >= 1024) "${it / 1024} GB" else "$it MB" },
                             onSelect = { mb ->
                                 uiState.cacheLimitMb = mb
-                                CirrusAudioCache.updateCacheLimitMb(ctx, mb)
-                                cacheUsageBytes = CirrusAudioCache.currentUsageBytes(ctx)
+                                audioScope.launch {
+                                    cacheUsageBytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        CirrusAudioCache.updateCacheLimitMb(ctx, mb)
+                                        CirrusAudioCache.currentUsageBytes(ctx)
+                                    }
+                                }
                             },
                         )
                     }

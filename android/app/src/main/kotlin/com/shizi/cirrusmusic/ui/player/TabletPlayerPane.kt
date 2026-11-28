@@ -9,7 +9,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -47,6 +46,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,8 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.shizi.cirrusmusic.R
-import com.shizi.cirrusmusic.ui.components.CirrusArtwork
-import com.shizi.cirrusmusic.ui.components.CoverPromotingLyricStage
+import com.shizi.cirrusmusic.data.netease.findActiveLyricIndex
 import com.shizi.cirrusmusic.ui.components.M3EMorphingPlayButton
 import com.shizi.cirrusmusic.ui.components.M3EWaveScrubber
 import com.shizi.cirrusmusic.ui.state.CirrusUiState
@@ -91,19 +90,19 @@ fun TabletNowPlayingPane(
 
     val isFluid = uiState.playerStyle == PlayerVisualStyle.Fluid && track != null
     val topBg by animateColorAsState(
-        targetValue = if (isFluid && track != null) lerp(track.coverPrimary, Color.Black, 0.26f) else MaterialTheme.colorScheme.surfaceContainer,
+        targetValue = if (isFluid) lerp(track.coverPrimary, Color.Black, 0.26f) else MaterialTheme.colorScheme.surfaceContainer,
         animationSpec = tween(420),
         label = "tabletPaneTopBg",
     )
     val bottomBg by animateColorAsState(
-        targetValue = if (isFluid && track != null) lerp(track.coverSecondary, Color.Black, 0.62f) else MaterialTheme.colorScheme.surfaceContainerLow,
+        targetValue = if (isFluid) lerp(track.coverSecondary, Color.Black, 0.62f) else MaterialTheme.colorScheme.surfaceContainerLow,
         animationSpec = tween(420),
         label = "tabletPaneBottomBg",
     )
     val contentColor = if (isFluid) Color(0xFFF6F7FB) else MaterialTheme.colorScheme.onSurface
     val subContentColor = if (isFluid) Color(0xCCDFE3EE) else MaterialTheme.colorScheme.onSurfaceVariant
     val accentColor = if (isFluid) Color.White else MaterialTheme.colorScheme.primary
-    val accentContentColor = if (isFluid && track != null) lerp(track.coverPrimary, Color.Black, 0.55f) else MaterialTheme.colorScheme.onPrimary
+    val accentContentColor = if (isFluid) lerp(track.coverPrimary, Color.Black, 0.55f) else MaterialTheme.colorScheme.onPrimary
 
     with(sharedTransitionScope) {
         Box(
@@ -195,9 +194,6 @@ fun TabletNowPlayingPane(
                             .padding(vertical = 10.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        val lyrics = uiState.currentLyrics
-                        val activeIdx = lyrics.indexOfLast { it.timeMs <= uiState.positionMs }.coerceAtLeast(0)
-
                         if (!showInlineLyrics) {
                             SwipeableCoverDeck(
                                 uiState = uiState,
@@ -209,6 +205,10 @@ fun TabletNowPlayingPane(
                                 modifier = Modifier.fillMaxSize(),
                             )
                         } else {
+                            val lyrics = uiState.currentLyrics
+                            val activeIdx by remember(lyrics) {
+                                derivedStateOf { findActiveLyricIndex(lyrics, uiState.positionMs) }
+                            }
                             val lyricListState = rememberLazyListState()
                             LaunchedEffect(activeIdx, lyrics.size) {
                                 if (lyrics.isNotEmpty() && activeIdx in lyrics.indices) {
@@ -224,7 +224,11 @@ fun TabletNowPlayingPane(
                                     contentPadding = PaddingValues(vertical = 24.dp),
                                     verticalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    itemsIndexed(lyrics) { idx, line ->
+                                    itemsIndexed(
+                                        items = lyrics,
+                                        key = { idx, line -> "${idx}_${line.timeMs}" },
+                                        contentType = { _, _ -> "lyric_line" },
+                                    ) { idx, line ->
                                         val isActive = idx == activeIdx
                                         Column(
                                             modifier = Modifier
@@ -301,22 +305,13 @@ fun TabletNowPlayingPane(
                         }
 
                         Spacer(Modifier.height(10.dp))
-                        M3EWaveScrubber(
-                            progress = uiState.progress,
-                            isPlaying = uiState.isPlaying,
-                            onSeek = { uiState.seekToFraction(it) },
-                            activeColor = accentColor,
-                            trackColor = contentColor.copy(alpha = 0.22f),
+                        TabletPaneScrubberSection(
+                            uiState = uiState,
+                            fallbackDurationSec = track.durationSec,
+                            accentColor = accentColor,
+                            contentColor = contentColor,
+                            subContentColor = subContentColor,
                         )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            val posSec = (uiState.positionMs / 1000L).toInt()
-                            val durSec = ((uiState.durationMs.takeIf { it > 0L } ?: (track.durationSec * 1000L)) / 1000L).toInt()
-                            Text(formatPaneSec(posSec), style = MaterialTheme.typography.labelSmall, color = subContentColor)
-                            Text(formatPaneSec(durSec), style = MaterialTheme.typography.labelSmall, color = subContentColor)
-                        }
 
                         Spacer(Modifier.height(10.dp))
                         Row(
@@ -371,4 +366,32 @@ fun TabletNowPlayingPane(
     }
 }
 
-private fun formatPaneSec(sec: Int): String = "%d:%02d".format(sec / 60, sec % 60)
+@Composable
+private fun TabletPaneScrubberSection(
+    uiState: CirrusUiState,
+    fallbackDurationSec: Int,
+    accentColor: Color,
+    contentColor: Color,
+    subContentColor: Color,
+) {
+    M3EWaveScrubber(
+        progress = uiState.progress,
+        isPlaying = uiState.isPlaying,
+        onSeek = { uiState.seekToFraction(it) },
+        activeColor = accentColor,
+        trackColor = contentColor.copy(alpha = 0.22f),
+    )
+    val posSec by remember {
+        derivedStateOf { (uiState.positionMs / 1000L).toInt() }
+    }
+    val durSec by remember(fallbackDurationSec) {
+        derivedStateOf { ((uiState.durationMs.takeIf { it > 0L } ?: (fallbackDurationSec * 1000L)) / 1000L).toInt() }
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(formatDurationSec(posSec), style = MaterialTheme.typography.labelSmall, color = subContentColor)
+        Text(formatDurationSec(durSec), style = MaterialTheme.typography.labelSmall, color = subContentColor)
+    }
+}

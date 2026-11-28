@@ -108,15 +108,17 @@ object LocalAudioScanner {
         tracks
     }
 
+    private val PALETTES = arrayOf(
+        Color(0xFF3A5F8A) to Color(0xFF8FAFD1),
+        Color(0xFF3A7060) to Color(0xFF93C4A8),
+        Color(0xFF5D4682) to Color(0xFFB093D1),
+        Color(0xFF8C6239) to Color(0xFFD9B282),
+        Color(0xFF00695C) to Color(0xFF80CBC4),
+        Color(0xFF283593) to Color(0xFF7986CB),
+    )
+
     private fun paletteForKey(key: String): Pair<Color, Color> {
-        val palettes = listOf(
-            Color(0xFF3A5F8A) to Color(0xFF8FAFD1),
-            Color(0xFF3A7060) to Color(0xFF93C4A8),
-            Color(0xFF5D4682) to Color(0xFFB093D1),
-            Color(0xFF8C6239) to Color(0xFFD9B282),
-            Color(0xFF00695C) to Color(0xFF80CBC4),
-            Color(0xFF283593) to Color(0xFF7986CB),
-        )
-        return palettes[abs(key.hashCode()) % palettes.size]
+        val idx = abs(key.hashCode().toLong() % PALETTES.size).toInt()
+        return PALETTES[idx]
     }
 }

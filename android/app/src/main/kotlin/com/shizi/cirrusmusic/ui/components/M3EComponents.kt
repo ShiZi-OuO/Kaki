@@ -1,13 +1,8 @@
 package com.shizi.cirrusmusic.ui.components
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -33,11 +28,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -240,27 +237,38 @@ fun M3EWaveScrubber(
 
     val displayedProgress = if (isDragging) dragFraction else progress.coerceIn(0f, 1f)
 
-    val amplitudeFactor by animateFloatAsState(
+    val amplitudeFactorState = animateFloatAsState(
         targetValue = if (isPlaying && !isDragging) 1f else 0f,
         animationSpec = tween(durationMillis = 420),
         label = "waveAmp",
     )
-    val thumbHeightScale by animateFloatAsState(
+    val thumbHeightScaleState = animateFloatAsState(
         targetValue = if (isDragging) 1.35f else 1f,
         animationSpec = CirrusMotion.fastSpatial(),
         label = "thumbScale",
     )
 
-    val infinite = rememberInfiniteTransition(label = "wavePhase")
-    val phase by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "phase",
-    )
+    val phaseState = remember { mutableFloatStateOf(0f) }
+    val waveRunning = isPlaying && !isDragging
+    LaunchedEffect(waveRunning) {
+        val twoPi = (2.0 * PI).toFloat()
+        var lastNanos = -1L
+        val settleBudgetNanos = if (waveRunning) Long.MAX_VALUE else 450_000_000L
+        var elapsedSettleNanos = 0L
+        while (waveRunning || elapsedSettleNanos < settleBudgetNanos) {
+            withFrameNanos { now ->
+                if (lastNanos >= 0L) {
+                    val dtNanos = (now - lastNanos).coerceAtLeast(0L)
+                    if (!waveRunning) elapsedSettleNanos += dtNanos
+                    val dtSec = (dtNanos / 1e9f).coerceAtMost(0.1f)
+                    phaseState.floatValue = (phaseState.floatValue + dtSec * (twoPi / 1.5f)) % twoPi
+                }
+                lastNanos = now
+            }
+        }
+    }
+
+    val wavePath = remember { Path() }
 
     Box(
         modifier = modifier
@@ -299,7 +307,8 @@ fun M3EWaveScrubber(
         ) {
             val cy = size.height / 2f
             val strokePx = 4.dp.toPx()
-            val maxAmp = 4.2.dp.toPx() * amplitudeFactor
+            val ampFactor = amplitudeFactorState.value
+            val maxAmp = 4.2.dp.toPx() * ampFactor
             val wavelength = 24.dp.toPx()
             val splitX = (size.width * displayedProgress).coerceIn(0f, size.width)
             val gap = 7.dp.toPx()
@@ -319,32 +328,43 @@ fun M3EWaveScrubber(
             // Active wavy track on the left
             val leftEnd = (splitX - gap).coerceAtLeast(0f)
             if (leftEnd > 0f) {
-                val path = Path()
-                val step = 3f
-                var x = 0f
-                var first = true
-                while (x <= leftEnd) {
-                    // Taper smoothly near edges so stroke caps sit cleanly
-                    val edgeFade = ((leftEnd - x) / (wavelength * 0.5f)).coerceIn(0f, 1f)
-                    val y = cy + sin((x / wavelength) * 2.0 * PI - phase).toFloat() * maxAmp * edgeFade
-                    if (first) {
-                        path.moveTo(x, y)
-                        first = false
-                    } else {
-                        path.lineTo(x, y)
+                if (maxAmp <= 0.02f) {
+                    drawLine(
+                        color = activeColor,
+                        start = Offset(0f, cy),
+                        end = Offset(leftEnd, cy),
+                        strokeWidth = strokePx,
+                        cap = StrokeCap.Round,
+                    )
+                } else {
+                    val phase = phaseState.floatValue
+                    wavePath.rewind()
+                    val step = 3f
+                    var x = 0f
+                    var first = true
+                    while (x <= leftEnd) {
+                        // Taper smoothly near edges so stroke caps sit cleanly
+                        val edgeFade = ((leftEnd - x) / (wavelength * 0.5f)).coerceIn(0f, 1f)
+                        val y = cy + sin((x / wavelength) * 2.0 * PI - phase).toFloat() * maxAmp * edgeFade
+                        if (first) {
+                            wavePath.moveTo(x, y)
+                            first = false
+                        } else {
+                            wavePath.lineTo(x, y)
+                        }
+                        x += step
                     }
-                    x += step
+                    wavePath.lineTo(leftEnd, cy)
+                    drawPath(
+                        path = wavePath,
+                        color = activeColor,
+                        style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                    )
                 }
-                path.lineTo(leftEnd, cy)
-                drawPath(
-                    path = path,
-                    color = activeColor,
-                    style = Stroke(width = strokePx, cap = StrokeCap.Round),
-                )
             }
 
             // M3E vertical pill handle
-            val handleHalfH = 8.5.dp.toPx() * thumbHeightScale
+            val handleHalfH = 8.5.dp.toPx() * thumbHeightScaleState.value
             drawLine(
                 color = activeColor,
                 start = Offset(splitX, cy - handleHalfH),

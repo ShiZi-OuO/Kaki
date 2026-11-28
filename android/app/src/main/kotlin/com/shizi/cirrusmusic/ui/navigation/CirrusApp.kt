@@ -87,16 +87,9 @@ import com.shizi.cirrusmusic.ui.player.FullPlayerOverlay
 import com.shizi.cirrusmusic.ui.player.MiniPlayerBar
 import com.shizi.cirrusmusic.ui.player.QueueBottomSheet
 import com.shizi.cirrusmusic.ui.player.TabletNowPlayingPane
-import com.shizi.cirrusmusic.ui.seam.ProvideSeamBarField
-import com.shizi.cirrusmusic.ui.seam.SeamBarFieldShown
-import com.shizi.cirrusmusic.ui.seam.SeamTopPreference
-import com.shizi.cirrusmusic.ui.seam.SeamTopStyle
-import com.shizi.cirrusmusic.ui.seam.seamBarSource
 import com.shizi.cirrusmusic.data.repository.NeteaseRepository
 import com.shizi.cirrusmusic.player.CirrusPlayerController
-import com.shizi.cirrusmusic.ui.components.CoverLyricPreference
 import com.shizi.cirrusmusic.ui.components.QrLoginBottomSheet
-import com.shizi.cirrusmusic.ui.components.SeamStyle
 import com.shizi.cirrusmusic.ui.components.SongCommentsBottomSheet
 import com.shizi.cirrusmusic.ui.screens.CloudDriveScreen
 import com.shizi.cirrusmusic.ui.screens.DiscoverScreen
@@ -207,34 +200,38 @@ fun CirrusApp(uiState: CirrusUiState) {
         }
     }
 
-    // Initial startup hydration: restore Seam preference, Keystore session, Discover playlists & hot search
+    // Initial startup hydration: off-main-thread Keystore read + parallel Discover/Toplist/HotSearch requests
     androidx.compose.runtime.LaunchedEffect(Unit) {
-        SeamTopPreference.ensureLoaded(context)
-        uiState.seamStyle = when (SeamTopPreference.style) {
-            SeamTopStyle.Tide -> SeamStyle.Tide
-            SeamTopStyle.Dots -> SeamStyle.Dots
-            SeamTopStyle.Cookie -> SeamStyle.Cookie
+        uiState.isDiscoverLoading = true
+        val (cachedAcc, hasCookie) = repository.loadCachedAuthSnapshot()
+        if (cachedAcc != null) {
+            uiState.accountProfile = cachedAcc
         }
-        uiState.coverLyricStyle = CoverLyricPreference.loadStyle(context)
-        uiState.coverLyricSpeed = CoverLyricPreference.loadSpeed(context)
-        uiState.tabletLayoutEnabled = com.shizi.cirrusmusic.player.PlaybackPreferences.isTabletLayoutEnabled(context)
-        uiState.tabletLayoutStyle = com.shizi.cirrusmusic.player.PlaybackPreferences.getTabletLayoutStyle(context)
-        uiState.compactDockPlayerSide = com.shizi.cirrusmusic.player.PlaybackPreferences.getCompactDockPlayerSide(context)
-        // Restore cached account immediately, then refresh live from NetEase
-        uiState.accountProfile = repository.cachedProfile()
-        if (repository.hasSavedCookie()) {
-            val fresh = repository.refreshAccountProfile()
-            if (fresh != null) {
-                uiState.accountProfile = fresh
+        kotlinx.coroutines.coroutineScope {
+            launch {
+                var loggedIn = cachedAcc != null
+                if (hasCookie) {
+                    val fresh = repository.refreshAccountProfile()
+                    if (fresh != null) {
+                        uiState.accountProfile = fresh
+                        loggedIn = true
+                    }
+                }
+                // Logged-in users already hydrate personalized playlists inside LaunchedEffect(userId) below
+                if (!loggedIn) {
+                    val personalized = repository.loadPersonalizedPlaylists(12)
+                    if (personalized.isNotEmpty()) uiState.discoverPlaylists = personalized
+                }
+            }
+            launch {
+                val toplists = repository.loadToplists()
+                if (toplists.isNotEmpty()) uiState.toplistPlaylists = toplists
+            }
+            launch {
+                val hot = repository.loadHotSearch()
+                if (hot.isNotEmpty()) uiState.hotSearchKeywords = hot.map { it.keyword }
             }
         }
-        uiState.isDiscoverLoading = true
-        val personalized = repository.loadPersonalizedPlaylists(12)
-        if (personalized.isNotEmpty()) uiState.discoverPlaylists = personalized
-        val toplists = repository.loadToplists()
-        if (toplists.isNotEmpty()) uiState.toplistPlaylists = toplists
-        val hot = repository.loadHotSearch()
-        if (hot.isNotEmpty()) uiState.hotSearchKeywords = hot.map { it.keyword }
         uiState.isDiscoverLoading = false
     }
 
@@ -277,9 +274,7 @@ fun CirrusApp(uiState: CirrusUiState) {
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background,
     ) {
-        ProvideSeamBarField {
-            SeamBarFieldShown(false)
-            SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
+        SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
             val sharedScope = this
 
             AnimatedContent(
@@ -408,11 +403,7 @@ fun CirrusApp(uiState: CirrusUiState) {
                                     .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
                                     .navigationBarsPadding()
-                                    .padding(horizontal = 14.dp, vertical = 8.dp)
-                                    .seamBarSource(
-                                        shape = RoundedCornerShape(30.dp),
-                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    ),
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(if (uiState.isMiniPlayerHidden) 0.dp else 8.dp),
                             ) {
                                 MiniPlayerBar(
@@ -510,7 +501,7 @@ fun CirrusApp(uiState: CirrusUiState) {
                                     headlineContent = { Text("收藏到歌单") },
                                 )
                             }
-                            if (canRemoveFromOpened && openedPl != null) {
+                            if (canRemoveFromOpened) {
                                 ListItem(
                                     modifier = Modifier.clickable {
                                         actionScope.launch {
@@ -563,7 +554,6 @@ fun CirrusApp(uiState: CirrusUiState) {
                 }
             }
         }
-        }
     }
 }
 
@@ -577,7 +567,6 @@ private fun TabletCompactFloatingDock(
     onSelectTab: (TopTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val ctx = androidx.compose.ui.platform.LocalContext.current
     val haptic = LocalHapticFeedback.current
     val density = androidx.compose.ui.platform.LocalDensity.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -620,9 +609,7 @@ private fun TabletCompactFloatingDock(
         // Deliberate, non-twitchy thresholds + small dead-zone so taps never jitter
         val deadZonePx = with(density) { 10.dp.toPx() }
         val navHideThPx = with(density) { 96.dp.toPx() }
-        val playerSwapThPx = with(density) { 110.dp.toPx() }
         val dragRangePx = with(density) { 190.dp.toPx() }
-        val swapRangePx = with(density) { 230.dp.toPx() }
 
         val targetNavX = when {
             isHidden -> navHiddenX

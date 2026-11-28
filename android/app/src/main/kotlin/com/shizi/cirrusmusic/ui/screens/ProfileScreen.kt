@@ -248,10 +248,17 @@ fun ProfileScreen(
                                 Text("全部")
                             }
                         }
+                        val recentTwelve = remember(uiState.listeningHistory) {
+                            uiState.listeningHistory.take(12)
+                        }
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            items(uiState.listeningHistory.take(12), key = { "${it.track.id}_${it.playedAtMs}" }) { entry ->
+                            items(
+                                items = recentTwelve,
+                                key = { "${it.track.id}_${it.playedAtMs}" },
+                                contentType = { "recent_cover" },
+                            ) { entry ->
                                 Column(
                                     modifier = Modifier
                                         .width(92.dp)
@@ -371,7 +378,11 @@ fun ProfileScreen(
                     )
                 } else {
                     LazyColumn {
-                        items(uiState.listeningHistory, key = { "${it.track.id}_${it.playedAtMs}" }) { entry ->
+                        items(
+                            items = uiState.listeningHistory,
+                            key = { "${it.track.id}_${it.playedAtMs}" },
+                            contentType = { "history_row" },
+                        ) { entry ->
                             ListItem(
                                 modifier = Modifier.clickable {
                                     uiState.selectTrack(entry.track)

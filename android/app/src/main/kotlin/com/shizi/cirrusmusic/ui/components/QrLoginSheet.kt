@@ -64,7 +64,9 @@ fun QrLoginBottomSheet(
             return@LaunchedEffect
         }
         val qrUrl = "https://music.163.com/login?codekey=$unikey"
-        qrBitmap = QrCodeRenderer.render(qrUrl, 520)
+        qrBitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            QrCodeRenderer.render(qrUrl, 520)
+        }
         statusText = "请使用网易云音乐 App 扫码登录"
 
         while (true) {

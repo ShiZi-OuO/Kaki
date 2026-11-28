@@ -22,6 +22,9 @@ class NeteaseGateway(
 ) {
     private val reqSeq = AtomicInteger(1)
     private val formMediaType = "application/x-www-form-urlencoded".toMediaType()
+    private val xeapiKeyLock = Any()
+
+    internal val activeCoroutineJob = ThreadLocal<kotlinx.coroutines.Job?>()
 
     @Volatile
     private var xeapiKey: XeapiCrypto.PublicKey? = null
@@ -32,6 +35,20 @@ class NeteaseGateway(
         .build()
 
     // ── Transport ────────────────────────────────────────────────────────────
+
+    private inline fun <T> executeCall(request: Request, block: (okhttp3.Response) -> T): T {
+        val call = httpClient.newCall(request)
+        val handle = activeCoroutineJob.get()?.invokeOnCompletion { cause ->
+            if (cause is kotlinx.coroutines.CancellationException) {
+                call.cancel()
+            }
+        }
+        try {
+            return call.execute().use(block)
+        } finally {
+            handle?.dispose()
+        }
+    }
 
     private fun postEapi(logicalPath: String, payload: JSONObject): JSONObject {
         val snap = sessionStore.read()
@@ -52,10 +69,10 @@ class NeteaseGateway(
             .header("Referer", "https://music.163.com")
             .post(prepared.formBody.toRequestBody(formMediaType))
             .build()
-        httpClient.newCall(request).execute().use { resp ->
+        return executeCall(request) { resp ->
             captureCookies(resp.headers("Set-Cookie"))
             val text = ResponseDecoder.decodeToJsonString(resp.body?.bytes() ?: ByteArray(0))
-            return runCatching { JSONObject(text) }.getOrElse { JSONObject().put("code", resp.code) }
+            runCatching { JSONObject(text) }.getOrElse { JSONObject().put("code", resp.code) }
         }
     }
 
@@ -78,50 +95,53 @@ class NeteaseGateway(
             .header("Cookie", cookieParts.joinToString("; "))
             .post(form.toRequestBody(formMediaType))
             .build()
-        httpClient.newCall(request).execute().use { resp ->
+        return executeCall(request) { resp ->
             captureCookies(resp.headers("Set-Cookie"))
             val text = ResponseDecoder.decodeToJsonString(resp.body?.bytes() ?: ByteArray(0))
-            return runCatching { JSONObject(text) }.getOrElse { JSONObject().put("code", resp.code) }
+            runCatching { JSONObject(text) }.getOrElse { JSONObject().put("code", resp.code) }
         }
     }
 
     private fun ensureXeapiKey(): XeapiCrypto.PublicKey {
         xeapiKey?.let { return it }
-        val snap = sessionStore.read()
-        val ts = System.currentTimeMillis().toString()
-        val nonce = XeapiCrypto.decimalNonce16()
-        val sig = XeapiCrypto.xeapiSignature(ts, nonce)
-        val fields = listOf(
-            "appVersion" to "9.5.61",
-            "currentKeyVersion" to "",
-            "deviceId" to snap.deviceId,
-            "nonce" to nonce,
-            "os" to "android",
-            "requestType" to "active",
-            "signature" to sig,
-            "t1" to "",
-            "t2" to "",
-            "timestamp" to ts,
-            "uid" to "",
-        )
-        val formBody = fields.joinToString("&") { (k, v) ->
-            "${URLEncoder.encode(k, "UTF-8")}=${URLEncoder.encode(v, "UTF-8")}"
-        }
-        val req = Request.Builder()
-            .url("https://interface.music.163.com/api/gorilla/anti/crawler/security/key/get")
-            .header("User-Agent", XeapiCrypto.USER_AGENT)
-            .header("Cookie", "deviceId=${snap.deviceId}")
-            .post(formBody.toRequestBody(formMediaType))
-            .build()
-        httpClient.newCall(req).execute().use { resp ->
-            val text = ResponseDecoder.decodeToJsonString(resp.body?.bytes() ?: ByteArray(0))
-            val obj = JSONObject(text)
-            val enc = obj.optJSONObject("data")?.optString("encryptedData", "")
-                ?: obj.optString("encryptedData", "")
-            val parsed = XeapiCrypto.decryptPublicKey(enc)
-                ?: error("Failed to decrypt XEAPI public key (code=${obj.optInt("code", -1)})")
-            xeapiKey = parsed
-            return parsed
+        synchronized(xeapiKeyLock) {
+            xeapiKey?.let { return it }
+            val snap = sessionStore.read()
+            val ts = System.currentTimeMillis().toString()
+            val nonce = XeapiCrypto.decimalNonce16()
+            val sig = XeapiCrypto.xeapiSignature(ts, nonce)
+            val fields = listOf(
+                "appVersion" to "9.5.61",
+                "currentKeyVersion" to "",
+                "deviceId" to snap.deviceId,
+                "nonce" to nonce,
+                "os" to "android",
+                "requestType" to "active",
+                "signature" to sig,
+                "t1" to "",
+                "t2" to "",
+                "timestamp" to ts,
+                "uid" to "",
+            )
+            val formBody = fields.joinToString("&") { (k, v) ->
+                "${URLEncoder.encode(k, "UTF-8")}=${URLEncoder.encode(v, "UTF-8")}"
+            }
+            val req = Request.Builder()
+                .url("https://interface.music.163.com/api/gorilla/anti/crawler/security/key/get")
+                .header("User-Agent", XeapiCrypto.USER_AGENT)
+                .header("Cookie", "deviceId=${snap.deviceId}")
+                .post(formBody.toRequestBody(formMediaType))
+                .build()
+            return executeCall(req) { resp ->
+                val text = ResponseDecoder.decodeToJsonString(resp.body?.bytes() ?: ByteArray(0))
+                val obj = JSONObject(text)
+                val enc = obj.optJSONObject("data")?.optString("encryptedData", "")
+                    ?: obj.optString("encryptedData", "")
+                val parsed = XeapiCrypto.decryptPublicKey(enc)
+                    ?: error("Failed to decrypt XEAPI public key (code=${obj.optInt("code", -1)})")
+                xeapiKey = parsed
+                parsed
+            }
         }
     }
 
@@ -142,10 +162,10 @@ class NeteaseGateway(
             .header("Cookie", prepared.cookieHeader)
             .post(prepared.formBody.toRequestBody(formMediaType))
         prepared.headers.forEach { (k, v) -> builder.header(k, v) }
-        httpClient.newCall(builder.build()).execute().use { resp ->
+        return executeCall(builder.build()) { resp ->
             captureCookies(resp.headers("Set-Cookie"))
             val text = ResponseDecoder.decodeToJsonString(resp.body?.bytes() ?: ByteArray(0))
-            return runCatching { JSONObject(text) }.getOrElse { JSONObject().put("code", resp.code) }
+            runCatching { JSONObject(text) }.getOrElse { JSONObject().put("code", resp.code) }
         }
     }
 

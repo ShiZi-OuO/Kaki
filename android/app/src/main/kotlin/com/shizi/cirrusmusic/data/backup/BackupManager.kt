@@ -106,8 +106,14 @@ object BackupManager {
                 historyStore.importSearchHistoryJson(it.toString())
             }
 
+            val playbackJson = root.optJSONObject("playback")
+            val restoredCapMb = playbackJson?.optInt("cacheLimitMb", -1)?.takeIf { it > 0 }
+            if (restoredCapMb != null) {
+                CirrusAudioCache.updateCacheLimitMb(context, restoredCapMb)
+            }
+
             withContext(Dispatchers.Main) {
-                root.optJSONObject("playback")?.let { pb ->
+                playbackJson?.let { pb ->
                     AudioQuality.entries.firstOrNull { it.apiLevel == pb.optString("wifiQuality") }?.let {
                         uiState.wifiQuality = it
                         PlaybackPreferences.setWifiQuality(context, it)
@@ -116,9 +122,9 @@ object BackupManager {
                         uiState.cellularQuality = it
                         PlaybackPreferences.setCellularQuality(context, it)
                     }
-                    val cap = pb.optInt("cacheLimitMb", uiState.cacheLimitMb)
-                    uiState.cacheLimitMb = cap
-                    CirrusAudioCache.updateCacheLimitMb(context, cap)
+                    if (restoredCapMb != null) {
+                        uiState.cacheLimitMb = restoredCapMb
+                    }
                     val loud = pb.optBoolean("loudnessNormalized", uiState.loudnessNormalized)
                     uiState.loudnessNormalized = loud
                     CirrusPlaybackService.setLoudnessEnabled(context, loud)

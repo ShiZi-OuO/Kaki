@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -98,6 +99,7 @@ fun SearchScreen(
     var selectedCategory by rememberSaveable { mutableIntStateOf(0) }
     val history = uiState.searchHistory
     val hotTags = uiState.hotSearchKeywords
+    val currentTrackId = uiState.currentTrack?.id
 
     var liveResults by remember { mutableStateOf<List<com.shizi.cirrusmusic.ui.state.DemoTrack>>(emptyList()) }
     var livePlaylists by remember { mutableStateOf<List<com.shizi.cirrusmusic.ui.state.DemoPlaylist>>(emptyList()) }
@@ -289,10 +291,14 @@ fun SearchScreen(
                                 )
                             }
 
-                            items(filtered, key = { it.id }) { track ->
+                            itemsIndexed(
+                                items = filtered,
+                                key = { idx, track -> "${track.id}_$idx" },
+                                contentType = { _, _ -> "track_row" },
+                            ) { _, track ->
                                 TrackRowCard(
                                     track = track,
-                                    isCurrent = uiState.currentTrack?.id == track.id,
+                                    isCurrent = currentTrackId == track.id,
                                     onClick = { uiState.selectTrack(track) },
                                     onLongClick = { uiState.actionMenuTrack = track },
                                 )
@@ -456,7 +462,11 @@ fun SearchScreen(
                                 }
                             }
                             if (selectedCategory == 1) {
-                                items(livePlaylists, key = { "exp_pl_${it.id}" }) { pl ->
+                                items(
+                                    items = livePlaylists,
+                                    key = { "exp_pl_${it.id}" },
+                                    contentType = { "search_playlist" },
+                                ) { pl ->
                                     Surface(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -486,14 +496,15 @@ fun SearchScreen(
                                     }
                                 }
                             } else {
-                                items(filtered, key = { "exp_${it.id}" }) { track ->
+                                itemsIndexed(
+                                    items = filtered,
+                                    key = { idx, track -> "exp_${track.id}_$idx" },
+                                    contentType = { _, _ -> "track_row" },
+                                ) { idx, track ->
                                     TrackRowCard(
                                         track = track,
-                                        isCurrent = uiState.currentTrack?.id == track.id,
-                                        onClick = {
-                                            val idx = filtered.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
-                                            uiState.playTracks(filtered, idx)
-                                        },
+                                        isCurrent = currentTrackId == track.id,
+                                        onClick = { uiState.playTracks(filtered, idx) },
                                         onLongClick = { uiState.actionMenuTrack = track },
                                     )
                                 }

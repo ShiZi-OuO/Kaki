@@ -49,7 +49,10 @@ object CirrusSessionBridge {
 class CirrusPlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private var loudnessEnhancer: android.media.audiofx.LoudnessEnhancer? = null
+    private var enhancerSessionId: Int = C.AUDIO_SESSION_ID_UNSET
     private var currentAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
+    private var appliedLiked: Boolean? = null
+    private var appliedRepeatMode: RepeatPlayMode? = null
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
@@ -169,10 +172,14 @@ class CirrusPlaybackService : MediaSessionService() {
             }
         }
 
+        val initialLiked = lastLiked
+        val initialRepeat = lastRepeatMode
+        appliedLiked = initialLiked
+        appliedRepeatMode = initialRepeat
         mediaSession = MediaSession.Builder(this, forwardingPlayer)
             .setSessionActivity(openAppIntent)
             .setCallback(callback)
-            .setCustomLayout(buildCustomButtons(lastLiked, lastRepeatMode))
+            .setCustomLayout(buildCustomButtons(initialLiked, initialRepeat))
             .build()
     }
 
@@ -199,6 +206,9 @@ class CirrusPlaybackService : MediaSessionService() {
 
     @OptIn(UnstableApi::class)
     private fun applyCustomButtons(liked: Boolean, repeatMode: RepeatPlayMode) {
+        if (appliedLiked == liked && appliedRepeatMode == repeatMode) return
+        appliedLiked = liked
+        appliedRepeatMode = repeatMode
         mediaSession?.setCustomLayout(buildCustomButtons(liked, repeatMode))
     }
 
@@ -219,12 +229,19 @@ class CirrusPlaybackService : MediaSessionService() {
                 loudnessEnhancer?.enabled = false
                 return
             }
-            val enhancer = loudnessEnhancer ?: android.media.audiofx.LoudnessEnhancer(sid).also {
+            var enhancer = loudnessEnhancer
+            if (enhancer != null && enhancerSessionId != sid) {
+                runCatching { enhancer.release() }
+                loudnessEnhancer = null
+                enhancer = null
+            }
+            val activeEnhancer = enhancer ?: android.media.audiofx.LoudnessEnhancer(sid).also {
                 loudnessEnhancer = it
+                enhancerSessionId = sid
             }
             // Gentle +3.2 dB loudness leveling to lift quieter tracks without clipping
-            enhancer.setTargetGain(320)
-            enhancer.enabled = true
+            activeEnhancer.setTargetGain(320)
+            activeEnhancer.enabled = true
         }
     }
 
@@ -232,6 +249,7 @@ class CirrusPlaybackService : MediaSessionService() {
         if (activeInstance === this) activeInstance = null
         runCatching { loudnessEnhancer?.release() }
         loudnessEnhancer = null
+        enhancerSessionId = C.AUDIO_SESSION_ID_UNSET
         mediaSession?.run {
             player.release()
             release()

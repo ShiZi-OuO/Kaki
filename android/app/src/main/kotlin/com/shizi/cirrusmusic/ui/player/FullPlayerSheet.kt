@@ -69,6 +69,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.animation.core.animate
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -102,9 +103,10 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Slider
 import androidx.compose.ui.platform.LocalContext
 import com.shizi.cirrusmusic.data.netease.AudioQuality
+import com.shizi.cirrusmusic.data.netease.findActiveLyricIndex
 import com.shizi.cirrusmusic.ui.components.CirrusArtwork
 import com.shizi.cirrusmusic.ui.components.CoverPromotingLyricStage
-import com.shizi.cirrusmusic.ui.components.preloadArtworks
+import com.shizi.cirrusmusic.ui.components.preloadNeighborArtworks
 import com.shizi.cirrusmusic.ui.components.M3EMorphingPlayButton
 import com.shizi.cirrusmusic.ui.components.M3EWaveScrubber
 import com.shizi.cirrusmusic.ui.state.CirrusUiState
@@ -131,16 +133,9 @@ fun FullPlayerOverlay(
 
     // Preload covers for current track and ±2 neighboring tracks into Coil memory cache
     LaunchedEffect(uiState.currentIndex, uiState.queue.size) {
-        val size = uiState.queue.size
-        if (size <= 1) return@LaunchedEffect
-        val idx = uiState.currentIndex
-        val offsets = listOf(-2, -1, 0, 1, 2)
-        val urls = offsets.mapNotNull { offset ->
-            val targetIdx = ((idx + offset) % size + size) % size
-            uiState.queue.getOrNull(targetIdx)?.coverUrl?.takeIf { it.isNotBlank() }
-        }.distinct()
-        preloadArtworks(context, urls, sizeParam = 800)
-        preloadArtworks(context, urls, sizeParam = 180)
+        if (uiState.queue.size > 1) {
+            preloadNeighborArtworks(context, uiState.queue, uiState.currentIndex, includeThumbnail = true)
+        }
     }
 
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
@@ -490,22 +485,13 @@ fun FullPlayerOverlay(
                                     }
                                 }
                                 Spacer(Modifier.height(12.dp))
-                                M3EWaveScrubber(
-                                    progress = uiState.progress,
-                                    isPlaying = uiState.isPlaying,
-                                    onSeek = { uiState.seekToFraction(it) },
-                                    activeColor = accentColor,
-                                    trackColor = contentColor.copy(alpha = 0.22f),
+                                FullPlayerScrubberSection(
+                                    uiState = uiState,
+                                    fallbackDurationSec = track.durationSec,
+                                    accentColor = accentColor,
+                                    contentColor = contentColor,
+                                    subContentColor = subContentColor,
                                 )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    val posSec = (uiState.positionMs / 1000L).toInt()
-                                    val durSec = ((uiState.durationMs.takeIf { it > 0L } ?: (track.durationSec * 1000L)) / 1000L).toInt()
-                                    Text(formatSec(posSec), style = MaterialTheme.typography.labelSmall, color = subContentColor)
-                                    Text(formatSec(durSec), style = MaterialTheme.typography.labelSmall, color = subContentColor)
-                                }
                                 Spacer(Modifier.height(10.dp))
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -562,7 +548,9 @@ fun FullPlayerOverlay(
                                 .fillMaxHeight(),
                         ) {
                             val lyrics = uiState.currentLyrics
-                            val activeLineIdx = lyrics.indexOfLast { it.timeMs <= uiState.positionMs }.coerceAtLeast(0)
+                            val activeLineIdx by remember(lyrics) {
+                                derivedStateOf { findActiveLyricIndex(lyrics, uiState.positionMs) }
+                            }
                             val lyricListState = rememberLazyListState()
                             LaunchedEffect(activeLineIdx, lyrics.size) {
                                 if (lyrics.isNotEmpty() && activeLineIdx in lyrics.indices) {
@@ -580,7 +568,11 @@ fun FullPlayerOverlay(
                                     contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 80.dp),
                                     verticalArrangement = Arrangement.spacedBy(18.dp),
                                 ) {
-                                    itemsIndexed(lyrics) { idx, line ->
+                                    itemsIndexed(
+                                        items = lyrics,
+                                        key = { idx, line -> "${idx}_${line.timeMs}" },
+                                        contentType = { _, _ -> "lyric_line" },
+                                    ) { idx, line ->
                                         val isActive = idx == activeLineIdx
                                         Column(
                                             modifier = Modifier
@@ -729,7 +721,6 @@ fun FullPlayerOverlay(
                                             modifier = Modifier.fillMaxSize(),
                                         )
                                         val coverLyrics = uiState.currentLyrics
-                                        val coverActiveIdx = coverLyrics.indexOfLast { it.timeMs <= uiState.positionMs }.coerceAtLeast(0)
                                         val swipeHint = when {
                                             coverSwipeFraction < -0.35f -> "松手切下一首 →"
                                             coverSwipeFraction > 0.35f -> "← 松手切上一首"
@@ -759,6 +750,9 @@ fun FullPlayerOverlay(
                                             exit = fadeOut(tween(180)),
                                             modifier = Modifier.fillMaxWidth(),
                                         ) {
+                                            val coverActiveIdx by remember(coverLyrics) {
+                                                derivedStateOf { findActiveLyricIndex(coverLyrics, uiState.positionMs) }
+                                            }
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
@@ -975,7 +969,9 @@ fun FullPlayerOverlay(
                             }
                         } else {
                             val lyrics = uiState.currentLyrics
-                            val activeLineIdx = lyrics.indexOfLast { it.timeMs <= uiState.positionMs }.coerceAtLeast(0)
+                            val activeLineIdx by remember(lyrics) {
+                                derivedStateOf { findActiveLyricIndex(lyrics, uiState.positionMs) }
+                            }
                             val lyricListState = rememberLazyListState()
                             LaunchedEffect(activeLineIdx, lyrics.size) {
                                 if (lyrics.isNotEmpty() && activeLineIdx in lyrics.indices) {
@@ -1077,8 +1073,16 @@ fun FullPlayerOverlay(
                                             .padding(vertical = 6.dp),
                                         verticalArrangement = Arrangement.spacedBy(20.dp),
                                     ) {
-                                        itemsIndexed(lyrics) { idx, line ->
+                                        itemsIndexed(
+                                            items = lyrics,
+                                            key = { idx, line -> "${idx}_${line.timeMs}" },
+                                        ) { idx, line ->
                                             val isActive = idx == activeLineIdx
+                                            val wordColor by animateColorAsState(
+                                                targetValue = if (isActive) contentColor else subContentColor.copy(alpha = 0.42f),
+                                                animationSpec = tween(220),
+                                                label = "wordColor",
+                                            )
                                             Column(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
@@ -1091,11 +1095,6 @@ fun FullPlayerOverlay(
                                             ) {
                                                 FlowRow {
                                                     line.words.forEach { word ->
-                                                        val wordColor by animateColorAsState(
-                                                            targetValue = if (isActive) contentColor else subContentColor.copy(alpha = 0.42f),
-                                                            animationSpec = tween(220),
-                                                            label = "wordColor",
-                                                        )
                                                         Text(
                                                             text = word,
                                                             style = if (isActive) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
@@ -1123,22 +1122,13 @@ fun FullPlayerOverlay(
 
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Spacer(Modifier.height(8.dp))
-                    M3EWaveScrubber(
-                        progress = uiState.progress,
-                        isPlaying = uiState.isPlaying,
-                        onSeek = { uiState.seekToFraction(it) },
-                        activeColor = accentColor,
-                        trackColor = contentColor.copy(alpha = 0.22f),
+                    FullPlayerScrubberSection(
+                        uiState = uiState,
+                        fallbackDurationSec = track.durationSec,
+                        accentColor = accentColor,
+                        contentColor = contentColor,
+                        subContentColor = subContentColor,
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        val posSec = (uiState.positionMs / 1000L).toInt()
-                        val durSec = ((uiState.durationMs.takeIf { it > 0L } ?: (track.durationSec * 1000L)) / 1000L).toInt()
-                        Text(formatSec(posSec), style = MaterialTheme.typography.labelSmall, color = subContentColor)
-                        Text(formatSec(durSec), style = MaterialTheme.typography.labelSmall, color = subContentColor)
-                    }
 
                     Spacer(Modifier.height(12.dp))
                     Row(
@@ -1368,7 +1358,11 @@ fun QueueBottomSheet(
                 }
             }
             LazyColumn {
-                itemsIndexed(uiState.queue, key = { _, t -> t.id }) { idx, track ->
+                itemsIndexed(
+                    items = uiState.queue,
+                    key = { idx, t -> "${t.id}_$idx" },
+                    contentType = { _, _ -> "queue_row" },
+                ) { idx, track ->
                     val current = idx == uiState.currentIndex
                     ListItem(
                         modifier = Modifier.clickable {
@@ -1398,8 +1392,39 @@ fun QueueBottomSheet(
     }
 }
 
-private fun formatSec(sec: Int): String {
-    val m = sec / 60
-    val s = sec % 60
-    return "%d:%02d".format(m, s)
+@Composable
+private fun FullPlayerScrubberSection(
+    uiState: CirrusUiState,
+    fallbackDurationSec: Int,
+    accentColor: Color,
+    contentColor: Color,
+    subContentColor: Color,
+) {
+    M3EWaveScrubber(
+        progress = uiState.progress,
+        isPlaying = uiState.isPlaying,
+        onSeek = { uiState.seekToFraction(it) },
+        activeColor = accentColor,
+        trackColor = contentColor.copy(alpha = 0.22f),
+    )
+    val posSec by remember {
+        derivedStateOf { (uiState.positionMs / 1000L).toInt() }
+    }
+    val durSec by remember(fallbackDurationSec) {
+        derivedStateOf { ((uiState.durationMs.takeIf { it > 0L } ?: (fallbackDurationSec * 1000L)) / 1000L).toInt() }
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(formatDurationSec(posSec), style = MaterialTheme.typography.labelSmall, color = subContentColor)
+        Text(formatDurationSec(durSec), style = MaterialTheme.typography.labelSmall, color = subContentColor)
+    }
+}
+
+internal fun formatDurationSec(sec: Int): String {
+    val safe = sec.coerceAtLeast(0)
+    val m = safe / 60
+    val s = safe % 60
+    return if (s < 10) "$m:0$s" else "$m:$s"
 }

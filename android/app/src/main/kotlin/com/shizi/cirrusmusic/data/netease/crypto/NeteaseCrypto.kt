@@ -29,6 +29,15 @@ object NeteaseCrypto {
             "DDaFt6Rr7iVZMldczhC0JNgTz+SHXT6CBHuX3e9SdB1Ua44oncaTWz7OBGLbCiK45wIDAQAB"
 
     private val secureRandom = SecureRandom()
+    private val eapiKeySpec = SecretKeySpec(EAPI_KEY.toByteArray(StandardCharsets.US_ASCII), "AES")
+    private val presetKeySpec = SecretKeySpec(PRESET_KEY.toByteArray(StandardCharsets.US_ASCII), "AES")
+    private val weapiIvSpec = IvParameterSpec(IV.toByteArray(StandardCharsets.US_ASCII))
+    private val rsaPublicKey: RSAPublicKey by lazy {
+        val der = Base64.getDecoder().decode(RSA_PUBKEY_BASE64)
+        KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(der)) as RSAPublicKey
+    }
+    private val HEX_LOWER = "0123456789abcdef".toCharArray()
+    private val HEX_UPPER = "0123456789ABCDEF".toCharArray()
 
     data class EapiMetadata(
         val deviceId: String,
@@ -115,22 +124,21 @@ object NeteaseCrypto {
 
     private fun aesEcb(input: ByteArray, key: String, encrypt: Boolean): ByteArray {
         val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding")
-        val keySpec = SecretKeySpec(key.toByteArray(StandardCharsets.US_ASCII), "AES")
+        val keySpec = if (key == EAPI_KEY) eapiKeySpec else SecretKeySpec(key.toByteArray(StandardCharsets.US_ASCII), "AES")
         cipher.init(if (encrypt) Cipher.ENCRYPT_MODE else Cipher.DECRYPT_MODE, keySpec)
         return cipher.doFinal(input)
     }
 
     private fun aesCbc(input: ByteArray, key: String, iv: String): ByteArray {
         val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
-        val keySpec = SecretKeySpec(key.toByteArray(StandardCharsets.US_ASCII), "AES")
-        val ivSpec = IvParameterSpec(iv.toByteArray(StandardCharsets.US_ASCII))
+        val keySpec = if (key == PRESET_KEY) presetKeySpec else SecretKeySpec(key.toByteArray(StandardCharsets.US_ASCII), "AES")
+        val ivSpec = if (iv == IV) weapiIvSpec else IvParameterSpec(iv.toByteArray(StandardCharsets.US_ASCII))
         cipher.init(Cipher.ENCRYPT_MODE, keySpec, ivSpec)
         return cipher.doFinal(input)
     }
 
     private fun rsaEncryptNoPadding(reversedSecret: ByteArray): String {
-        val der = Base64.getDecoder().decode(RSA_PUBKEY_BASE64)
-        val pubKey = KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(der)) as RSAPublicKey
+        val pubKey = rsaPublicKey
         val m = BigInteger(1, reversedSecret)
         val c = m.modPow(pubKey.publicExponent, pubKey.modulus)
         val width = (pubKey.modulus.bitLength() + 7) / 8
@@ -165,11 +173,25 @@ object NeteaseCrypto {
         return bytesToHexLower(digest)
     }
 
-    private fun bytesToHexLower(bytes: ByteArray): String =
-        bytes.joinToString("") { "%02x".format(it) }
+    private fun bytesToHexLower(bytes: ByteArray): String {
+        val out = CharArray(bytes.size * 2)
+        for (i in bytes.indices) {
+            val v = bytes[i].toInt() and 0xFF
+            out[i * 2] = HEX_LOWER[v ushr 4]
+            out[i * 2 + 1] = HEX_LOWER[v and 0x0F]
+        }
+        return String(out)
+    }
 
-    private fun bytesToHexUpper(bytes: ByteArray): String =
-        bytes.joinToString("") { "%02X".format(it) }
+    private fun bytesToHexUpper(bytes: ByteArray): String {
+        val out = CharArray(bytes.size * 2)
+        for (i in bytes.indices) {
+            val v = bytes[i].toInt() and 0xFF
+            out[i * 2] = HEX_UPPER[v ushr 4]
+            out[i * 2 + 1] = HEX_UPPER[v and 0x0F]
+        }
+        return String(out)
+    }
 
     fun hexToBytes(hex: String): ByteArray {
         val len = hex.length

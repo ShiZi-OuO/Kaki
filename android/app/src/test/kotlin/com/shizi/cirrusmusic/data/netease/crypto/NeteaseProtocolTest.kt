@@ -1,5 +1,7 @@
 package com.shizi.cirrusmusic.data.netease.crypto
 
+import com.shizi.cirrusmusic.data.netease.LyricParser
+import com.shizi.cirrusmusic.data.netease.findActiveLyricIndex
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -131,6 +133,45 @@ class NeteaseProtocolTest {
 
         val eapiGzipped = NeteaseCrypto.encryptEapiRaw(gzipped)
         assertEquals(sample, ResponseDecoder.decodeToJsonString(eapiGzipped))
+    }
+
+    @Test
+    fun lyricParserAndBinarySearchMatchReferenceBehavior() {
+        val yrc = """
+            [1000,1200](1000,400,0)塞北(1400,400,0)胡琴(1800,400,0)南国木柯
+            [3500,1000](3500,500,0)江南(4000,500,0)烟雨
+        """.trimIndent()
+        val tlyric = """
+            [00:01.05]Northern fiddle, southern lute
+            [00:03.50]Misty rain in Jiangnan
+        """.trimIndent()
+
+        val yrcLines = LyricParser.parse(yrc = yrc, lrc = "", tlyric = tlyric)
+        assertEquals(2, yrcLines.size)
+        assertEquals("塞北胡琴南国木柯", yrcLines[0].fullText)
+        assertEquals(listOf("塞北", "胡琴", "南国木柯"), yrcLines[0].words)
+        assertEquals("Northern fiddle, southern lute", yrcLines[0].translation)
+        assertEquals("江南烟雨", yrcLines[1].fullText)
+        assertEquals("Misty rain in Jiangnan", yrcLines[1].translation)
+
+        val lrcOnly = """
+            [00:02.00]第一句歌词
+            [00:05.250]第二句歌词
+            [00:05.250]同时间戳副行
+            [00:09.8]第三句歌词
+        """.trimIndent()
+        val lrcLines = LyricParser.parse(yrc = "", lrc = lrcOnly, tlyric = "")
+        assertEquals(4, lrcLines.size)
+        assertEquals(2000L, lrcLines[0].timeMs)
+        assertEquals(5250L, lrcLines[1].timeMs)
+        assertEquals(5250L, lrcLines[2].timeMs)
+        assertEquals(9800L, lrcLines[3].timeMs)
+
+        assertEquals(0, findActiveLyricIndex(emptyList(), 5000L))
+        for (probeMs in listOf(0L, 1999L, 2000L, 3500L, 5249L, 5250L, 7000L, 9800L, 20000L)) {
+            val expected = lrcLines.indexOfLast { it.timeMs <= probeMs }.coerceAtLeast(0)
+            assertEquals("Mismatch at $probeMs ms", expected, findActiveLyricIndex(lrcLines, probeMs))
+        }
     }
 
     private fun gzip(input: ByteArray): ByteArray {

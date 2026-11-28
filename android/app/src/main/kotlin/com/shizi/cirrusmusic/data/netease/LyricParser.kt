@@ -1,11 +1,35 @@
 package com.shizi.cirrusmusic.data.netease
 
+import androidx.compose.runtime.Immutable
+
+@Immutable
 data class LyricLine(
     val timeMs: Long,
     val words: List<String>,
     val translation: String? = null,
 ) {
-    val fullText: String get() = words.joinToString("")
+    val fullText: String = words.joinToString("")
+}
+
+/**
+ * O(log N) binary search for the active lyric index (`last index where timeMs <= positionMs`),
+ * coerced to `0` to match the UI's initial preview behavior.
+ */
+fun findActiveLyricIndex(lyrics: List<LyricLine>, positionMs: Long): Int {
+    if (lyrics.isEmpty()) return 0
+    var low = 0
+    var high = lyrics.lastIndex
+    var ans = 0
+    while (low <= high) {
+        val mid = (low + high) ushr 1
+        if (lyrics[mid].timeMs <= positionMs) {
+            ans = mid
+            low = mid + 1
+        } else {
+            high = mid - 1
+        }
+    }
+    return ans
 }
 
 /**

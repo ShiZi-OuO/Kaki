@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
+import android.util.LruCache
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -26,6 +27,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Bridges Compose UI state, NeteaseRepository (XEAPI stream URLs & lyrics),
@@ -44,6 +46,8 @@ class CirrusPlayerController(
     private var controller: MediaController? = null
     private var loadJob: Job? = null
     private var tickerJob: Job? = null
+    private var sleepTimerJob: Job? = null
+    private var saveStateJob: Job? = null
     private var pendingTrack: Pair<DemoTrack, Long>? = null
     private var pendingResumeSeekMs: Long = 0L
     private var loadingTrackId: String? = null
@@ -54,60 +58,83 @@ class CirrusPlayerController(
     private var gaplessQueuedInfo: com.shizi.cirrusmusic.data.netease.StreamUrlInfo? = null
     private var isRefillingFm: Boolean = false
     private var trackPlaySessionSeq: Int = 0
-    private val preloadedStreams = java.util.concurrent.ConcurrentHashMap<String, Pair<AudioQuality, com.shizi.cirrusmusic.data.netease.StreamUrlInfo>>()
+
+    private data class PreloadedStreamEntry(
+        val quality: AudioQuality,
+        val info: com.shizi.cirrusmusic.data.netease.StreamUrlInfo,
+        val cachedAtElapsedMs: Long = SystemClock.elapsedRealtime(),
+    )
+
+    private val preloadedStreams = LruCache<String, PreloadedStreamEntry>(16)
 
     fun restoreSavedState() {
         uiState.wifiQuality = PlaybackPreferences.getWifiQuality(appContext)
         uiState.cellularQuality = PlaybackPreferences.getCellularQuality(appContext)
         uiState.cacheLimitMb = PlaybackPreferences.getCacheLimitMb(appContext)
         uiState.loudnessNormalized = PlaybackPreferences.isLoudnessEnabled(appContext)
-        uiState.listeningHistory = historyStore.loadListeningHistory()
-        uiState.searchHistory = historyStore.loadSearchHistory()
 
-        if (uiState.queue.isNotEmpty()) return
-        val saved = stateStore.load() ?: return
-        uiState.queue.clear()
-        uiState.queue.addAll(saved.queue)
-        uiState.currentIndex = saved.currentIndex
-        uiState.positionMs = saved.positionMs
-        uiState.durationMs = saved.durationMs
-        uiState.progress = if (saved.durationMs > 0L) {
-            (saved.positionMs.toFloat() / saved.durationMs.toFloat()).coerceIn(0f, 1f)
-        } else {
-            0f
-        }
-        uiState.repeatMode = saved.repeatMode
-        uiState.selectedQuality = saved.quality
-        uiState.playbackSpeed = saved.speed
-        // Only force isPlaying=false if MediaController isn't already actively playing in the background!
-        uiState.isPlaying = controller?.isPlaying == true
-        uiState.syncBaseQueueFromCurrent()
-        syncWidget()
-        // Warm up lyrics for the restored track right away
-        val cur = uiState.currentTrack ?: return
         scope.launch {
-            val lyrics = repository.loadSongLyrics(cur.id)
-            if (uiState.currentTrack?.id == cur.id) {
-                uiState.currentLyrics = lyrics
+            val (listening, search, saved) = withContext(Dispatchers.IO) {
+                Triple(
+                    historyStore.loadListeningHistory(),
+                    historyStore.loadSearchHistory(),
+                    if (uiState.queue.isEmpty()) stateStore.load() else null,
+                )
+            }
+            if (uiState.listeningHistory.isEmpty()) uiState.listeningHistory = listening
+            if (uiState.searchHistory.isEmpty()) uiState.searchHistory = search
+
+            if (uiState.queue.isNotEmpty() || saved == null) return@launch
+            uiState.queue.clear()
+            uiState.queue.addAll(saved.queue)
+            uiState.currentIndex = saved.currentIndex
+            uiState.positionMs = saved.positionMs
+            uiState.durationMs = saved.durationMs
+            uiState.progress = if (saved.durationMs > 0L) {
+                (saved.positionMs.toFloat() / saved.durationMs.toFloat()).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            uiState.repeatMode = saved.repeatMode
+            uiState.selectedQuality = saved.quality
+            uiState.playbackSpeed = saved.speed
+            // Only force isPlaying=false if MediaController isn't already actively playing in the background!
+            uiState.isPlaying = controller?.isPlaying == true
+            uiState.syncBaseQueueFromCurrent()
+            syncFromController()
+            syncWidget()
+            // Warm up lyrics for the restored track right away
+            val cur = uiState.currentTrack ?: return@launch
+            if (!cur.isLocal) {
+                val lyrics = repository.loadSongLyrics(cur.id)
+                if (uiState.currentTrack?.id == cur.id) {
+                    uiState.currentLyrics = lyrics
+                }
             }
         }
     }
 
-    fun persistCurrentState() {
+    fun persistCurrentState(immediate: Boolean = false) {
         val idx = uiState.currentIndex
         if (uiState.queue.isEmpty() || idx !in uiState.queue.indices) return
-        stateStore.save(
-            PlaybackStateStore.SavedPlaybackState(
-                queue = uiState.queue.toList(),
-                currentIndex = idx,
-                positionMs = uiState.positionMs,
-                durationMs = uiState.durationMs,
-                repeatMode = uiState.repeatMode,
-                quality = uiState.selectedQuality,
-                speed = uiState.playbackSpeed,
-            ),
+        val snapshot = PlaybackStateStore.SavedPlaybackState(
+            queue = uiState.queue.toList(),
+            currentIndex = idx,
+            positionMs = uiState.positionMs,
+            durationMs = uiState.durationMs,
+            repeatMode = uiState.repeatMode,
+            quality = uiState.selectedQuality,
+            speed = uiState.playbackSpeed,
         )
         lastSavedAtMs = SystemClock.elapsedRealtime()
+        saveStateJob?.cancel()
+        if (immediate) {
+            stateStore.save(snapshot)
+        } else {
+            saveStateJob = scope.launch(Dispatchers.IO) {
+                stateStore.save(snapshot)
+            }
+        }
     }
 
     init {
@@ -146,7 +173,7 @@ class CirrusPlayerController(
                     mc.addListener(playerListener)
                     mc.playbackParameters = PlaybackParameters(uiState.playbackSpeed)
                     syncFromController()
-                    startTicker()
+                    if (mc.isPlaying) ensureTickerRunning()
                     pendingTrack?.let { (t, seekMs) ->
                         pendingTrack = null
                         loadAndPlay(t, seekMs)
@@ -162,7 +189,12 @@ class CirrusPlayerController(
             if (loadingTrackId != null) return
             uiState.isPlaying = isPlaying
             syncWidget()
-            if (!isPlaying) persistCurrentState()
+            if (isPlaying) {
+                ensureTickerRunning()
+            } else {
+                tickerJob?.cancel()
+                persistCurrentState()
+            }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -183,6 +215,7 @@ class CirrusPlayerController(
                         mc.seekTo(target)
                     }
                 }
+                if (mc?.isPlaying == true) ensureTickerRunning()
             }
             if (playbackState == Player.STATE_ENDED) {
                 if (uiState.sleepTimerMinutes == -1) {
@@ -234,7 +267,7 @@ class CirrusPlayerController(
                             }
                         }
                     }
-                    syncWidget(trackOverride = newTrack, isPlayingOverride = true)
+                    syncWidget(trackOverride = newTrack)
                     persistCurrentState()
                     maybeRefillPersonalFm()
                 }
@@ -269,22 +302,24 @@ class CirrusPlayerController(
                 uiState.positionMs = pos
                 uiState.progress = (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
             }
+            if (mc.isPlaying) ensureTickerRunning()
         }
     }
 
-    private fun startTicker() {
-        tickerJob?.cancel()
+    private fun ensureTickerRunning() {
+        if (tickerJob?.isActive == true) return
         tickerJob = scope.launch {
             while (isActive) {
-                val mc = controller
+                val mc = controller ?: break
                 val curTrack = uiState.currentTrack
-                val mediaMatches = curTrack != null && mc?.currentMediaItem?.mediaId == curTrack.id
-                if (mc != null && mediaMatches && loadingTrackId == null && mc.mediaItemCount > 0 && pendingResumeSeekMs == 0L) {
+                val mediaMatches = curTrack != null && mc.currentMediaItem?.mediaId == curTrack.id
+                if (mediaMatches && loadingTrackId == null && mc.mediaItemCount > 0 && pendingResumeSeekMs == 0L) {
                     if (uiState.isPlaying != mc.isPlaying) {
                         uiState.isPlaying = mc.isPlaying
                     }
+                    if (!mc.isPlaying) break
                 }
-                if (mc != null && mediaMatches && loadingTrackId == null && mc.mediaItemCount > 0 && mc.playbackState == Player.STATE_READY && pendingResumeSeekMs == 0L) {
+                if (mediaMatches && loadingTrackId == null && mc.mediaItemCount > 0 && mc.playbackState == Player.STATE_READY && pendingResumeSeekMs == 0L) {
                     val pos = mc.currentPosition.coerceAtLeast(0L)
                     val dur = mc.duration.coerceAtLeast(0L)
                     uiState.positionMs = pos
@@ -299,10 +334,14 @@ class CirrusPlayerController(
                     val sessionKey = "${curTrack.id}_$trackPlaySessionSeq"
                     if (mc.isPlaying && pos >= 15_000L && scrobbledTrackSessionKey != sessionKey) {
                         scrobbledTrackSessionKey = sessionKey
-                        uiState.listeningHistory = historyStore.recordPlayedTrack(curTrack)
-                        if (!curTrack.isLocal) {
-                            scope.launch {
-                                repository.reportScrobble(curTrack.id, (pos / 1000L).toInt())
+                        val playedSec = (pos / 1000L).toInt()
+                        scope.launch {
+                            val updated = withContext(Dispatchers.IO) {
+                                historyStore.recordPlayedTrack(curTrack)
+                            }
+                            uiState.listeningHistory = updated
+                            if (!curTrack.isLocal) {
+                                repository.reportScrobble(curTrack.id, playedSec)
                             }
                         }
                     }
@@ -328,13 +367,13 @@ class CirrusPlayerController(
                                     val url = info.url
                                     if (!url.isNullOrBlank()) {
                                         val cacheKey = "track_${nextTrack.id}_${nextQuality.apiLevel}"
-                                        preloadedStreams[nextTrack.id] = nextQuality to info
+                                        preloadedStreams.put(nextTrack.id, PreloadedStreamEntry(nextQuality, info))
                                         CirrusAudioCache.preloadHead(
                                             context = appContext,
                                             url = url,
                                             cacheKey = cacheKey,
                                         )
-                                        scope.launch(Dispatchers.Main.immediate) {
+                                        withContext(Dispatchers.Main.immediate) {
                                             if (uiState.currentTrack?.id == curTrack.id &&
                                                 uiState.repeatMode != RepeatPlayMode.RepeatOne &&
                                                 uiState.sleepTimerMinutes != -1
@@ -361,12 +400,12 @@ class CirrusPlayerController(
     }
 
     fun loadAndPlay(track: DemoTrack, seekMs: Long = 0L, explicitQuality: AudioQuality? = null) {
-        trackPlaySessionSeq++
+        val sessionSeq = ++trackPlaySessionSeq
         maybeRefillPersonalFm()
         val targetQuality = explicitQuality ?: PlaybackPreferences.effectiveQuality(appContext)
         uiState.selectedQuality = targetQuality
         persistCurrentState()
-        syncWidget(trackOverride = track, isPlayingOverride = true)
+        syncWidget(trackOverride = track)
         val mc = controller
         if (mc == null) {
             pendingTrack = track to seekMs
@@ -424,6 +463,7 @@ class CirrusPlayerController(
                 mc.playbackParameters = PlaybackParameters(uiState.playbackSpeed)
                 mc.prepare()
                 mc.play()
+                ensureTickerRunning()
                 return@launch
             }
 
@@ -431,12 +471,12 @@ class CirrusPlayerController(
             launch {
                 if (cachedLyrics == null) {
                     val lyrics = repository.loadSongLyrics(track.id)
-                    if (uiState.currentTrack?.id == track.id) {
+                    if (isActive && sessionSeq == trackPlaySessionSeq && uiState.currentTrack?.id == track.id) {
                         uiState.currentLyrics = lyrics
                     }
                 }
                 val qSize = uiState.queue.size
-                if (qSize > 1) {
+                if (isActive && qSize > 1) {
                     val idx = uiState.currentIndex
                     val neighborIds = listOf(-2, -1, 1, 2).mapNotNull { offset ->
                         val tIdx = ((idx + offset) % qSize + qSize) % qSize
@@ -446,19 +486,24 @@ class CirrusPlayerController(
                 }
             }
 
-            // Use gapless pre-resolved URL if available, otherwise fetch live via XEAPI
+            // Use gapless pre-resolved URL if available and fresh (within TTL), otherwise fetch live via XEAPI
             var resolvedQuality = targetQuality
             val preloaded = preloadedStreams.remove(track.id)
-            var info = if (preloaded != null && preloaded.first == targetQuality && !preloaded.second.url.isNullOrBlank()) {
-                preloaded.second
+            val preloadedFresh = preloaded != null &&
+                preloaded.quality == targetQuality &&
+                !preloaded.info.url.isNullOrBlank() &&
+                SystemClock.elapsedRealtime() - preloaded.cachedAtElapsedMs <= PRELOAD_STREAM_TTL_MS
+            var info = if (preloadedFresh) {
+                preloaded!!.info
             } else {
                 repository.loadStreamUrl(track.id, targetQuality.apiLevel)
             }
+            if (!isActive || sessionSeq != trackPlaySessionSeq || uiState.currentTrack?.id != track.id) return@launch
             if (info.url.isNullOrBlank() && targetQuality != AudioQuality.Standard) {
                 resolvedQuality = AudioQuality.Standard
                 info = repository.loadStreamUrl(track.id, AudioQuality.Standard.apiLevel)
             }
-            if (uiState.currentTrack?.id != track.id) return@launch
+            if (!isActive || sessionSeq != trackPlaySessionSeq || uiState.currentTrack?.id != track.id) return@launch
 
             val streamUrl = info.url
             if (streamUrl.isNullOrBlank()) {
@@ -497,6 +542,7 @@ class CirrusPlayerController(
             mc.playbackParameters = PlaybackParameters(uiState.playbackSpeed)
             mc.prepare()
             mc.play()
+            ensureTickerRunning()
         }
     }
 
@@ -607,12 +653,26 @@ class CirrusPlayerController(
     }
 
     fun setSleepTimer(minutes: Int) {
+        sleepTimerJob?.cancel()
         uiState.sleepTimerMinutes = minutes
         if (minutes == -1) invalidateGaplessNext()
-        uiState.sleepTimerDeadlineMs = if (minutes > 0) {
-            SystemClock.elapsedRealtime() + minutes * 60_000L
+        if (minutes > 0) {
+            val deadline = SystemClock.elapsedRealtime() + minutes * 60_000L
+            uiState.sleepTimerDeadlineMs = deadline
+            sleepTimerJob = scope.launch {
+                while (isActive) {
+                    val remainingMs = deadline - SystemClock.elapsedRealtime()
+                    if (remainingMs <= 0L) {
+                        uiState.sleepTimerMinutes = 0
+                        uiState.sleepTimerDeadlineMs = 0L
+                        controller?.pause()
+                        break
+                    }
+                    delay(remainingMs.coerceAtMost(30_000L))
+                }
+            }
         } else {
-            0L
+            uiState.sleepTimerDeadlineMs = 0L
         }
     }
 
@@ -674,7 +734,6 @@ class CirrusPlayerController(
 
     fun syncWidget(
         trackOverride: DemoTrack? = null,
-        isPlayingOverride: Boolean? = null,
     ) {
         val t = trackOverride ?: uiState.currentTrack
         val liked = t != null && !t.isLocal && t.id in uiState.likedTrackIds
@@ -683,12 +742,18 @@ class CirrusPlayerController(
 
     fun release() {
         CirrusSessionBridge.handler = null
-        persistCurrentState()
+        persistCurrentState(immediate = true)
         loadJob?.cancel()
         tickerJob?.cancel()
+        sleepTimerJob?.cancel()
+        saveStateJob?.cancel()
         controller?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controller = null
         scope.cancel()
+    }
+
+    companion object {
+        private const val PRELOAD_STREAM_TTL_MS = 10 * 60_000L
     }
 }

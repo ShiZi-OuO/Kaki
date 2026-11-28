@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -45,9 +46,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.shizi.cirrusmusic.data.netease.findActiveLyricIndex
 import com.shizi.cirrusmusic.ui.components.CirrusArtwork
 import com.shizi.cirrusmusic.ui.components.CoverPromotingLyricStage
-import com.shizi.cirrusmusic.ui.components.preloadArtworks
+import com.shizi.cirrusmusic.ui.components.preloadNeighborArtworks
 import com.shizi.cirrusmusic.ui.state.CirrusUiState
 import com.shizi.cirrusmusic.ui.theme.CirrusMotion
 import kotlinx.coroutines.Job
@@ -77,14 +79,9 @@ fun SwipeableCoverDeck(
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(uiState.currentIndex, uiState.queue.size) {
-        val size = uiState.queue.size
-        if (size <= 1) return@LaunchedEffect
-        val idx = uiState.currentIndex
-        val urls = listOf(-2, -1, 0, 1, 2).mapNotNull { offset ->
-            val targetIdx = ((idx + offset) % size + size) % size
-            uiState.queue.getOrNull(targetIdx)?.coverUrl?.takeIf { it.isNotBlank() }
-        }.distinct()
-        preloadArtworks(context, urls, sizeParam = 800)
+        if (uiState.queue.size > 1) {
+            preloadNeighborArtworks(context, uiState.queue, uiState.currentIndex, includeThumbnail = false)
+        }
     }
 
     var cardWidthPx by remember { mutableFloatStateOf(720f) }
@@ -251,13 +248,15 @@ fun SwipeableCoverDeck(
                     }
                 }
                 val lyrics = uiState.currentLyrics
-                val activeIdx = lyrics.indexOfLast { it.timeMs <= uiState.positionMs }.coerceAtLeast(0)
                 AnimatedVisibility(
                     visible = showBottomLyrics && swipeHint == null && lyrics.isNotEmpty(),
                     enter = fadeIn(tween(260)) + slideInVertically(tween(260)) { it / 2 },
                     exit = fadeOut(tween(160)),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
+                    val activeIdx by remember(lyrics) {
+                        derivedStateOf { findActiveLyricIndex(lyrics, uiState.positionMs) }
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()

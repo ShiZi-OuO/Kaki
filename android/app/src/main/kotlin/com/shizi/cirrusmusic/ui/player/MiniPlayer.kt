@@ -5,14 +5,9 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -29,8 +24,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
@@ -42,14 +35,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -60,7 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.shizi.cirrusmusic.ui.components.CirrusArtwork
 import com.shizi.cirrusmusic.ui.components.SeamDissolveDirection
-import com.shizi.cirrusmusic.ui.components.preloadArtworks
+import com.shizi.cirrusmusic.ui.components.preloadNeighborArtworks
 import com.shizi.cirrusmusic.ui.components.seamDissolveOverlay
 import com.shizi.cirrusmusic.ui.state.CirrusUiState
 import com.shizi.cirrusmusic.ui.theme.CirrusMotion
@@ -84,20 +78,12 @@ fun MiniPlayerBar(
 
     // Preload current + ±2 neighbor covers at full-player resolution even before expanding
     LaunchedEffect(uiState.currentIndex, uiState.queue.size) {
-        val size = uiState.queue.size
-        if (size == 0) return@LaunchedEffect
-        val idx = uiState.currentIndex
-        val urls = listOf(-2, -1, 0, 1, 2).mapNotNull { offset ->
-            val targetIdx = ((idx + offset) % size + size) % size
-            uiState.queue.getOrNull(targetIdx)?.coverUrl?.takeIf { it.isNotBlank() }
-        }.distinct()
-        preloadArtworks(context, urls, sizeParam = 800)
-        preloadArtworks(context, urls, sizeParam = 180)
+        preloadNeighborArtworks(context, uiState.queue, uiState.currentIndex, includeThumbnail = true)
     }
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
 
-    val pillScale by animateFloatAsState(
+    val pillScaleState = animateFloatAsState(
         targetValue = if (pressed) 0.97f else 1f,
         animationSpec = CirrusMotion.fastSpatial(),
         label = "miniScale",
@@ -134,21 +120,33 @@ fun MiniPlayerBar(
         }
     }
 
-    val infinite = rememberInfiniteTransition(label = "pillWashPhase")
-    val wavePhase by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "pillWavePhase",
-    )
-    val waveAmpFactor by animateFloatAsState(
+    val waveAmpFactorState = animateFloatAsState(
         targetValue = if (uiState.isPlaying) 1f else 0f,
         animationSpec = tween(400),
         label = "pillWaveAmp",
     )
+    val wavePhaseState = remember { mutableFloatStateOf(0f) }
+    val isActivelyDissolving = dissolveProgress > 0.005f && dissolveProgress < 0.995f
+    val keepWaveRunning = uiState.isPlaying || isActivelyDissolving
+    LaunchedEffect(keepWaveRunning) {
+        val twoPi = (2.0 * PI).toFloat()
+        var lastNanos = -1L
+        val settleBudgetNanos = if (keepWaveRunning) Long.MAX_VALUE else 450_000_000L
+        var elapsedSettleNanos = 0L
+        while (keepWaveRunning || elapsedSettleNanos < settleBudgetNanos) {
+            withFrameNanos { now ->
+                if (lastNanos >= 0L) {
+                    val dtNanos = (now - lastNanos).coerceAtLeast(0L)
+                    if (!keepWaveRunning) elapsedSettleNanos += dtNanos
+                    val dtSec = (dtNanos / 1e9f).coerceAtMost(0.1f)
+                    wavePhaseState.floatValue = (wavePhaseState.floatValue + dtSec * (twoPi / 2.2f)) % twoPi
+                }
+                lastNanos = now
+            }
+        }
+    }
+
+    val washPath = remember { Path() }
     val pageColor = MaterialTheme.colorScheme.background
     val washColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
     // Solid opaque primaryContainer prevents underlying list divider lines from bleeding through
@@ -163,8 +161,7 @@ fun MiniPlayerBar(
             .height(containerHeight),
         contentAlignment = Alignment.Center,
     ) {
-        if (true) {
-            with(sharedTransitionScope) {
+        with(sharedTransitionScope) {
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -175,9 +172,10 @@ fun MiniPlayerBar(
                             clipInOverlayDuringTransition = OverlayClip(RoundedCornerShape(30.dp)),
                         )
                         .graphicsLayer {
+                            val scale = pillScaleState.value
                             compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
-                            scaleX = pillScale
-                            scaleY = pillScale
+                            scaleX = scale
+                            scaleY = scale
                             translationY = if (dissolveDirection == SeamDissolveDirection.Down) dissolveProgress * 18f else 0f
                         }
                         .pointerInput(enableVerticalSwipeDown) {
@@ -197,9 +195,9 @@ fun MiniPlayerBar(
                         .clip(RoundedCornerShape(30.dp))
                         .seamDissolveOverlay(
                             style = uiState.seamStyle,
-                            progress = dissolveProgress,
+                            progressProvider = { dissolveProgress },
                             pageColor = pageColor,
-                            phase = wavePhase,
+                            phaseProvider = { wavePhaseState.floatValue },
                             direction = dissolveDirection,
                             transparentErase = true,
                         )
@@ -222,20 +220,25 @@ fun MiniPlayerBar(
                             .drawBehind {
                                 val fillX = (size.width * uiState.progress.coerceIn(0f, 1f))
                                 if (fillX > 1f) {
-                                    val amp = 4.dp.toPx() * waveAmpFactor
-                                    val path = Path().apply {
-                                        moveTo(0f, 0f)
-                                        lineTo(fillX, 0f)
-                                        val steps = 16
-                                        for (i in 0..steps) {
-                                            val y = (size.height * i) / steps
-                                            val dx = sin((y / size.height) * 2.0 * PI + wavePhase).toFloat() * amp
-                                            lineTo((fillX + dx).coerceIn(0f, size.width), y)
+                                    val ampFactor = waveAmpFactorState.value
+                                    val amp = 4.dp.toPx() * ampFactor
+                                    val phase = if (ampFactor > 0.001f) wavePhaseState.floatValue else 0f
+                                    washPath.rewind()
+                                    washPath.moveTo(0f, 0f)
+                                    washPath.lineTo(fillX, 0f)
+                                    val steps = 16
+                                    for (i in 0..steps) {
+                                        val y = (size.height * i) / steps
+                                        val dx = if (amp > 0.01f) {
+                                            sin((y / size.height) * 2.0 * PI + phase).toFloat() * amp
+                                        } else {
+                                            0f
                                         }
-                                        lineTo(0f, size.height)
-                                        close()
+                                        washPath.lineTo((fillX + dx).coerceIn(0f, size.width), y)
                                     }
-                                    drawPath(path = path, color = washColor)
+                                    washPath.lineTo(0f, size.height)
+                                    washPath.close()
+                                    drawPath(path = washPath, color = washColor)
                                 }
                             },
                     ) {
@@ -338,6 +341,5 @@ fun MiniPlayerBar(
                     }
                 }
             }
-        }
     }
 }

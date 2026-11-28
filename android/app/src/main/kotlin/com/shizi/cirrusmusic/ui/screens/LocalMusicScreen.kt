@@ -229,7 +229,11 @@ fun LocalMusicScreen(
                     }
                 }
             } else {
-                itemsIndexed(uiState.localTracks, key = { _, t -> t.id }) { idx, track ->
+                itemsIndexed(
+                    items = uiState.localTracks,
+                    key = { idx, t -> "${t.id}_$idx" },
+                    contentType = { _, _ -> "local_track" },
+                ) { idx, track ->
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()

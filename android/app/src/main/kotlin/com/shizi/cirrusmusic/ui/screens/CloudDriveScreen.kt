@@ -227,7 +227,11 @@ fun CloudDriveScreen(
                     }
                 }
             } else {
-                itemsIndexed(uiState.cloudTracks, key = { _, t -> t.id }) { idx, track ->
+                itemsIndexed(
+                    items = uiState.cloudTracks,
+                    key = { idx, t -> "${t.id}_$idx" },
+                    contentType = { _, _ -> "cloud_track" },
+                ) { idx, track ->
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()

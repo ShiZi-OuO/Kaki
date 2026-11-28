@@ -1,5 +1,6 @@
 package com.shizi.cirrusmusic.ui.state
 
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -52,6 +53,7 @@ enum class SettingsSection(val title: String) {
     General("备份与关于"),
 }
 
+@Immutable
 data class DemoTrack(
     val id: String,
     val title: String,
@@ -67,6 +69,7 @@ data class DemoTrack(
     val isLocal: Boolean get() = localUri.isNotBlank()
 }
 
+@Immutable
 data class DemoPlaylist(
     val id: String,
     val title: String,

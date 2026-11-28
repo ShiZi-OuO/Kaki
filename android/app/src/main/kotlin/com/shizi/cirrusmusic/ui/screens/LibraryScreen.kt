@@ -52,7 +52,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -228,7 +227,11 @@ fun LibraryScreen(
             }
         }
 
-        items(playlists, key = { it.id }) { playlist ->
+        items(
+            items = playlists,
+            key = { it.id },
+            contentType = { "user_playlist" },
+        ) { playlist ->
             with(sharedTransitionScope) {
                 Surface(
                     modifier = Modifier

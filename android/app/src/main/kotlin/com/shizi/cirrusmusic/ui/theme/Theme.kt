@@ -11,6 +11,8 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
@@ -27,6 +29,7 @@ enum class ColorSeedSource(val label: String) {
     Custom("自定义主题色"),
 }
 
+@Immutable
 data class CustomSeedPreset(
     val name: String,
     val color: Color,
@@ -135,16 +138,18 @@ fun CirrusTheme(
         ThemeMode.Dark -> true
     }
     val context = LocalContext.current
-    val rawScheme = when (seedSource) {
-        ColorSeedSource.Wallpaper -> {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-            } else {
-                seededColorScheme(customSeed, isDark)
+    val rawScheme = remember(seedSource, coverSeed, customSeed, isDark, context) {
+        when (seedSource) {
+            ColorSeedSource.Wallpaper -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+                } else {
+                    seededColorScheme(customSeed, isDark)
+                }
             }
+            ColorSeedSource.Cover -> seededColorScheme(coverSeed, isDark)
+            ColorSeedSource.Custom -> seededColorScheme(customSeed, isDark)
         }
-        ColorSeedSource.Cover -> seededColorScheme(coverSeed, isDark)
-        ColorSeedSource.Custom -> seededColorScheme(customSeed, isDark)
     }
 
     // Smoothly wash colors across the whole app on cover/theme switches (M3E liquid color wash)
